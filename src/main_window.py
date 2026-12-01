@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -16,26 +16,30 @@ from PySide6.QtWidgets import (
 )
 
 from .automation import open_vscode
-from .excel_tools import LiveExcelController, build_workbook
+from .excel_tools import LiveExcelController
 from .remote import FirebaseRemoteControl
 from .session import SessionController
-from .web_research import research_topic
 from .worker import AutomationWorker
+from .workbook_dialog import WorkbookEditorDialog
 
 
 class MainWindow(QMainWindow):
+    session_state_changed = Signal(object)
+
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Local Desktop Automation")
+        self.setWindowTitle("Thee-L-Bot")
         self.resize(760, 420)
         self.session = SessionController()
         self.source_folder = Path.cwd()
         self.thread: QThread | None = None
         self.worker: AutomationWorker | None = None
+        self.excel_app = None
+        self.excel_workbook = None
 
         root = QWidget()
         layout = QVBoxLayout(root)
-        layout.addWidget(QLabel("Local Desktop Automation"))
+        layout.addWidget(QLabel("Thee-L-Bot"))
 
         source_row = QHBoxLayout()
         self.source_input = QLineEdit(str(self.source_folder))
@@ -70,7 +74,10 @@ class MainWindow(QMainWindow):
         excel_output = QPushButton("Create Local Workbook")
         excel_output.clicked.connect(self.create_workbook)
         excel_row.addWidget(excel_output)
-        live_excel = QPushButton("Open Live Excel")
+        edit_workbook = QPushButton("Edit Workbook (No Excel Needed)")
+        edit_workbook.clicked.connect(self.edit_workbook)
+        excel_row.addWidget(edit_workbook)
+        live_excel = QPushButton("Open Spreadsheet")
         live_excel.clicked.connect(self.open_live_excel)
         excel_row.addWidget(live_excel)
         layout.addLayout(excel_row)
@@ -79,7 +86,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.status_label)
         self.setCentralWidget(root)
 
-        self.session.add_listener(self.update_status)
+        self.session_state_changed.connect(self.update_status)
+        self.session.add_listener(self.session_state_changed.emit)
         self.remote = FirebaseRemoteControl(self.handle_remote_command)
         if self.remote.start():
             self.status_label.setText("Status: idle | Remote control enabled")
@@ -116,21 +124,67 @@ class MainWindow(QMainWindow):
         self._start_worker(dry_run=True)
 
     def start_typing(self) -> None:
-        self._start_worker(dry_run=False)
+        source_file, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select one source file to type",
+            self.source_input.text(),
+            "Source files (*.py *.js *.ts *.tsx *.jsx *.java *.c *.cpp *.h *.cs *.go *.rs *.html *.css *.json *.yaml *.yml);;All files (*)",
+        )
+        if not source_file:
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Confirm keyboard automation",
+            "After you continue, switch to the intended VS Code editor within "
+            "5 seconds. Typing is allowed only while VS Code is the foreground "
+            "application and stops as soon as focus leaves VS Code.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._start_worker(dry_run=False, typing_file=Path(source_file))
 
-    def _start_worker(self, dry_run: bool) -> None:
+    def _start_worker(
+        self,
+        dry_run: bool,
+        typing_file: Path | None = None,
+    ) -> None:
+        if self.thread is not None and self.thread.isRunning():
+            QMessageBox.information(self, "Automation", "A task is already running")
+            return
         folder = Path(self.source_input.text())
-        if not folder.is_dir():
+        if dry_run and not folder.is_dir():
             QMessageBox.warning(self, "Source", "Select a valid source folder")
             return
         self.thread = QThread(self)
-        self.worker = AutomationWorker(folder, self.session, dry_run=dry_run)
+        self.worker = AutomationWorker(
+            folder,
+            self.session,
+            dry_run=dry_run,
+            typing_file=typing_file,
+        )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self.thread.quit)
         self.worker.failed.connect(self.thread.quit)
         self.worker.failed.connect(self.show_failure)
+        self.worker.progress.connect(self.status_label.setText)
+        self.worker.finished.connect(self.worker.deleteLater)
+        self.worker.failed.connect(self.worker.deleteLater)
+        self.thread.finished.connect(
+            lambda thread=self.thread: self._on_worker_thread_finished(thread)
+        )
+        self.start_button.setEnabled(False)
+        self.type_button.setEnabled(False)
         self.thread.start()
+
+    def _on_worker_thread_finished(self, thread: QThread) -> None:
+        if self.thread is thread:
+            self.thread = None
+            self.worker = None
+            self.start_button.setEnabled(True)
+            self.type_button.setEnabled(True)
+        thread.deleteLater()
 
     def show_failure(self, message: str) -> None:
         QMessageBox.critical(self, "Automation error", message)
@@ -144,24 +198,53 @@ class MainWindow(QMainWindow):
         )
         if not destination:
             return
+        path = Path(destination)
+        if path.suffix.lower() != ".xlsx":
+            path = path.with_suffix(".xlsx")
+        self._show_workbook_editor(path)
+
+    def edit_workbook(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open workbook",
+            str(Path.home()),
+            "Excel Workbook (*.xlsx)",
+        )
+        if filename:
+            self._show_workbook_editor(Path(filename))
+
+    def _show_workbook_editor(self, path: Path) -> None:
         try:
-            build_workbook(
-                Path(destination),
-                {"Data": [["Name", "Value"], ["Example", 1]]},
-            )
-        except Exception as exc:
+            WorkbookEditorDialog(path, self).exec()
+        except (OSError, ValueError) as exc:
             QMessageBox.critical(self, "Workbook error", str(exc))
 
     def open_live_excel(self) -> None:
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open spreadsheet",
+            str(Path.home()),
+            "Excel Workbook (*.xlsx)",
+        )
+        if not filename:
+            return
+        path = Path(filename)
         controller = LiveExcelController()
         if not controller.available():
-            QMessageBox.warning(
+            QMessageBox.information(
                 self,
-                "Live Excel",
-                "Live Excel requires Windows, pywin32, xlwings, and Microsoft Excel.",
+                "Spreadsheet editor",
+                "Microsoft Excel integration is unavailable. The workbook will "
+                "open in the built-in local editor instead.",
             )
+            self._show_workbook_editor(path)
             return
         try:
-            controller.open_or_create()
+            self.excel_app, self.excel_workbook = controller.open_or_create(path)
         except Exception as exc:
-            QMessageBox.critical(self, "Live Excel error", str(exc))
+            QMessageBox.information(
+                self,
+                "Spreadsheet editor",
+                f"Could not start Microsoft Excel ({exc}). Opening the local editor instead.",
+            )
+            self._show_workbook_editor(path)

@@ -5,8 +5,9 @@ An open-source, clean-room desktop automation tool for Visual Studio Code and Mi
 ## Features
 
 - local VS Code workspace and file automation;
-- bounded human-paced keyboard typing;
-- live Excel automation on Windows;
+- bounded human-paced typing with VS Code foreground-focus checks;
+- a built-in spreadsheet editor that creates and edits `.xlsx` files without Microsoft Excel;
+- optional live Microsoft Excel integration on Windows;
 - headless workbook, formula, style, table, and chart generation;
 - explicit Playwright research support;
 - pause, resume, stop, dry-run, and local checkpoints;
@@ -39,4 +40,4 @@ Copy `.env.example` to `.env` and set your own Firebase database URL and auth to
 
 ## Safety
 
-Dry-run mode never sends keyboard events. Review the selected workspace and active window before using live keyboard automation. Firebase commands are restricted to status, pause, resume, stop, start, pair, and unpair.
+Dry-run mode never sends keyboard events. Live typing selects one source file, gives a five-second switch-to-VS-Code countdown, checks the foreground process before each key, and aborts when focus leaves VS Code. Microsoft Excel is optional: spreadsheet creation and editing use the built-in local editor when Excel is unavailable. Firebase commands are restricted to status, pause, resume, stop, start, pair, and unpair.

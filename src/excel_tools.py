@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable
+import re
 
 from openpyxl import Workbook
 from openpyxl.chart import BarChart, LineChart, PieChart, Reference
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl import load_workbook
 
 
 def build_workbook(output: Path, sheets: dict[str, list[list[object]]]) -> Path:
@@ -59,6 +60,72 @@ def add_chart(
     )
     sheet.add_chart(chart, "E2")
     workbook.save(workbook_path)
+    return workbook_path
+
+
+def read_workbook_sheet(workbook_path: Path) -> tuple[str, list[list[object]]]:
+    workbook = load_workbook(workbook_path, data_only=False)
+    try:
+        sheet = workbook.active
+        rows = [
+            [sheet.cell(row=row, column=column).value for column in range(1, sheet.max_column + 1)]
+            for row in range(1, sheet.max_row + 1)
+        ]
+        return sheet.title, rows
+    finally:
+        workbook.close()
+
+
+def _parse_workbook_value(value: object) -> object:
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return None
+    if text.startswith("="):
+        return text
+    if re.fullmatch(r"-?\d+", text):
+        try:
+            return int(text)
+        except ValueError:
+            return text
+    try:
+        return float(text)
+    except ValueError:
+        return value
+
+
+def save_workbook_sheet(
+    workbook_path: Path,
+    sheet_name: str,
+    rows: list[list[object]],
+) -> Path:
+    if workbook_path.exists():
+        workbook = load_workbook(workbook_path)
+        sheet = workbook[sheet_name] if sheet_name in workbook.sheetnames else workbook.create_sheet(sheet_name)
+    else:
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = sheet_name[:31] or "Data"
+
+    if sheet.max_row:
+        sheet.delete_rows(1, sheet.max_row)
+    for row_index, row in enumerate(rows, start=1):
+        for column_index, value in enumerate(row, start=1):
+            parsed = _parse_workbook_value(value)
+            if parsed is None:
+                continue
+            cell = sheet.cell(row=row_index, column=column_index, value=parsed)
+            if row_index == 1:
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="4472C4")
+                cell.alignment = Alignment(horizontal="center")
+    for column in range(1, max((len(row) for row in rows), default=1) + 1):
+        sheet.column_dimensions[get_column_letter(column)].width = 18
+
+    workbook_path.parent.mkdir(parents=True, exist_ok=True)
+    workbook.save(workbook_path)
+    workbook.close()
     return workbook_path
 
 

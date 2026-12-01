@@ -7,6 +7,7 @@ Create an open-source, local-only desktop automation application that can:
 - automate project and file operations in Visual Studio Code;
 - simulate paced keyboard typing;
 - automate live Microsoft Excel workbooks;
+- edit local spreadsheet workbooks without requiring Microsoft Excel;
 - generate workbooks and charts headlessly;
 - perform optional local web research;
 - pause, stop, resume, and checkpoint work.
@@ -113,6 +114,8 @@ tests/
 - write cells, formulas, styles, tables, and supported chart types;
 - avoid requiring Excel or COM;
 - save to a user-selected local path.
+- provide a built-in grid editor for creating and editing `.xlsx` files.
+- use live Excel COM only as an optional integration when Microsoft Excel is installed.
 
 ### 5. Local web research
 
