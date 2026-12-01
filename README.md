@@ -17,10 +17,19 @@ An open-source, clean-room desktop automation tool for Visual Studio Code and Mi
 ```powershell
 py -3.12 -m venv .venv
 .\\.venv\\Scripts\\Activate.ps1
-python -m pip install -e ".[windows,test]"
+python -m pip install -e ".[windows,test,build]"
 python -m playwright install chromium
 python -m src.app
 ```
+
+## Build a Windows executable
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[windows,test,build]"
+.\build.ps1
+```
+
+The single-file executable is written to `dist\Thee-L-Bot.exe`. Playwright's browser is not bundled; install Chromium separately if you use web research.
 
 No licensing, telemetry, update polling, pairing server, or credentials are included.
 
@@ -30,4 +39,4 @@ Copy `.env.example` to `.env` and set your own Firebase database URL and auth to
 
 ## Safety
 
-Keyboard automation sends input only while the configured VS Code window is focused. Dry-run mode never sends keyboard events. Firebase commands are restricted to status, pause, resume, stop, start, pair, and unpair.
+Dry-run mode never sends keyboard events. Review the selected workspace and active window before using live keyboard automation. Firebase commands are restricted to status, pause, resume, stop, start, pair, and unpair.

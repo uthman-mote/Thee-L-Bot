@@ -18,6 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 windows = ["pywin32>=306", "xlwings>=0.33"]
 test = ["pytest>=8.3"]
+build = ["pyinstaller>=6.11"]
 
 [project.scripts]
 local-automation = "src.app:main"
