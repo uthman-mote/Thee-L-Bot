@@ -13,6 +13,12 @@ An open-source, clean-room desktop automation tool for Visual Studio Code and Mi
 - pause, resume, stop, dry-run, and local checkpoints;
 - optional Firebase remote commands using your own credentials.
 
+## No payment or device whitelist
+
+The application is MIT-licensed and has no payment, account, activation, license-key, license-server, or device-allowlist requirement. All local features work without Firebase or any online service.
+
+Firebase remote control is an optional integration that is disabled by default. Its optional pairing passphrase protects remote commands only; it does not restrict local use of the application.
+
 ## Run
 
 ```powershell
@@ -32,7 +38,7 @@ python -m src.app
 
 The single-file executable is written to `dist\Thee-L-Bot.exe`. Playwright's browser is not bundled; install Chromium separately if you use web research.
 
-No licensing, telemetry, update polling, pairing server, or credentials are included.
+No license checks, telemetry, or update polling are included. The project does not ship a pairing server or credentials.
 
 ## Optional Firebase remote control
 
