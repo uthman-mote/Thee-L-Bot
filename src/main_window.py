@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .automation import discover_text_files, open_vscode
+from .automation import discover_text_files, open_vscode, validate_project_paths
 from .config import get_config_dir, load_json, save_json
 from .excel_tools import LiveExcelController
 from .remote import FirebaseRemoteControl
@@ -41,12 +41,12 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Thee-L-Bot  |  v0.1.0")
+        self.setWindowTitle("Thee-L-Bot  |  v0.2.0")
         self.resize(1280, 780)
         self.setMinimumSize(980, 650)
 
         self.session = SessionController()
-        self.source_folder = Path.cwd()
+        self.source_folder: Path | None = None
         self.thread: QThread | None = None
         self.worker: AutomationWorker | None = None
         self.excel_app = None
@@ -58,10 +58,11 @@ class MainWindow(QMainWindow):
             "startup_delay_seconds", None, 5, minimum=0, maximum=60
         )
         self.mode = "workspace_project"
+        self.target_folder: Path | None = None
 
         self._build_ui()
         self._apply_styles()
-        self._set_page("settings")
+        self._set_page("workspace")
         self._refresh_queue()
 
         self.session_state_changed.connect(self.update_status)
@@ -148,7 +149,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(14, 3, 14, 3)
         name = QLabel("Thee-L-Bot")
         name.setObjectName("brandName")
-        version = QLabel("v0.1.0")
+        version = QLabel("v0.2.0")
         version.setObjectName("brandVersion")
         layout.addWidget(name)
         layout.addWidget(version)
@@ -263,7 +264,10 @@ class MainWindow(QMainWindow):
 
     def _build_workspace_page(self) -> QWidget:
         page, layout = self._page()
-        intro = QLabel("Choose a local project folder, inspect its source files, or open it in VS Code.")
+        intro = QLabel(
+            "Build a separate local project from a source folder, preview the file queue, "
+            "or open either folder in VS Code."
+        )
         intro.setObjectName("mutedText")
         layout.addWidget(intro)
 
@@ -272,7 +276,7 @@ class MainWindow(QMainWindow):
             "Local files stay on this computer unless you explicitly enable an optional integration.",
         )
         source_row = QHBoxLayout()
-        self.source_input = QLineEdit(str(self.source_folder))
+        self.source_input = QLineEdit()
         self.source_input.setPlaceholderText("Select a project folder")
         browse = QPushButton("Browse")
         browse.clicked.connect(self.browse_source)
@@ -280,24 +284,40 @@ class MainWindow(QMainWindow):
         source_row.addWidget(browse)
         card_layout.addLayout(source_row)
 
+        target_row = QHBoxLayout()
+        self.target_input = QLineEdit()
+        self.target_input.setPlaceholderText("Choose a separate output folder")
+        browse_target = QPushButton("Output Folder")
+        browse_target.clicked.connect(self.browse_target)
+        target_row.addWidget(self.target_input, 1)
+        target_row.addWidget(browse_target)
+        card_layout.addLayout(target_row)
+
         actions = QHBoxLayout()
-        self.open_vscode_button = QPushButton("Open VS Code")
+        self.open_vscode_button = QPushButton("Open Source in VS Code")
         self.open_vscode_button.clicked.connect(self.open_vscode)
+        self.open_target_button = QPushButton("Open Built Project")
+        self.open_target_button.clicked.connect(self.open_built_project)
         refresh = QPushButton("Refresh Build Queue")
         refresh.clicked.connect(self._refresh_queue)
         actions.addWidget(self.open_vscode_button)
+        actions.addWidget(self.open_target_button)
         actions.addWidget(refresh)
         actions.addStretch()
         card_layout.addLayout(actions)
         layout.addWidget(card)
 
-        info, info_layout = self._card("Local-first by design")
-        info_layout.addWidget(
-            QLabel(
-                "Dry runs only inspect supported source files. Live keyboard input requires a separate confirmation "
-                "and stops if VS Code is not the foreground application."
-            )
+        info, info_layout = self._card("Safe project builds")
+        build_safety = QLabel(
+            "Build Project copies supported source files into the separate output folder. "
+            "The source stays unchanged; existing target files are never overwritten. "
+            "Use Preview Build to inspect the queue without writing files."
         )
+        build_safety.setWordWrap(True)
+        info_layout.addWidget(build_safety)
+        self.preview_button = QPushButton("Preview Build")
+        self.preview_button.clicked.connect(self.start_dry_run)
+        info_layout.addWidget(self.preview_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(info)
         layout.addStretch()
         return page
@@ -316,7 +336,8 @@ class MainWindow(QMainWindow):
 
         card, card_layout = self._card(
             "Build Queue",
-            "Select a file, then use Type One File. Dry Run previews the supported files without sending keyboard events.",
+            "The project builder includes code and common project configuration files. "
+            "Select a file and use Type One File only when you want to send it to the focused VS Code editor.",
         )
         self.file_list = QListWidget()
         self.file_list.itemDoubleClicked.connect(lambda _item: self.start_typing())
@@ -458,7 +479,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(220, 10, 20, 10)
         self.action_status = QLabel("Ready")
         self.action_status.setObjectName("mutedText")
-        self.start_button = QPushButton("Run Dry Run")
+        self.start_button = QPushButton("Build Project")
         self.start_button.setObjectName("primaryButton")
         self.start_button.clicked.connect(self.start_selected_mode)
         self.type_button = QPushButton("Type One File")
@@ -592,7 +613,7 @@ class MainWindow(QMainWindow):
             button.setChecked(key == mode)
         self.start_button.setText(
             {
-                "workspace_project": "Run Dry Run",
+                "workspace_project": "Build Project",
                 "single_file": "Type Selected File",
                 "excel_studio": "Open Excel Studio",
             }[mode]
@@ -607,7 +628,7 @@ class MainWindow(QMainWindow):
 
     def start_selected_mode(self) -> None:
         if self.mode == "workspace_project":
-            self.start_dry_run()
+            self.start_project_build()
         elif self.mode == "single_file":
             self.start_typing()
         else:
@@ -633,7 +654,11 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "file_list"):
             return
         self.file_list.clear()
-        folder = Path(self.source_input.text()).expanduser()
+        source_text = self.source_input.text().strip()
+        if not source_text:
+            self.queue_summary.setText("Choose a source project folder")
+            return
+        folder = Path(source_text).expanduser()
         files = discover_text_files(folder)
         for path in files:
             try:
@@ -649,8 +674,9 @@ class MainWindow(QMainWindow):
         self.status_badge.setText(state.status.capitalize())
         self.monitor_status.setText(state.status.capitalize())
         self.monitor_file.setText(state.current_file or "No active file")
+        unit = state.progress_unit
         self.monitor_count.setText(
-            f"{state.completed_characters:,} / {state.total_characters:,} characters"
+            f"{state.completed_characters:,} / {state.total_characters:,} {unit}"
         )
         if state.total_characters > 0:
             percent = round(100 * state.completed_characters / state.total_characters)
@@ -659,7 +685,7 @@ class MainWindow(QMainWindow):
             self.progress_bar.setValue(0)
         self.action_status.setText(
             f"{state.status.capitalize()}  |  "
-            f"{state.completed_characters:,}/{state.total_characters:,} characters"
+            f"{state.completed_characters:,}/{state.total_characters:,} {unit}"
         )
         self.pause_button.setText("Resume (F8)" if self.session.paused else "Pause (F8)")
 
@@ -690,15 +716,75 @@ class MainWindow(QMainWindow):
         if folder:
             self.source_folder = Path(folder)
             self.source_input.setText(folder)
+            self.target_folder = self.source_folder.with_name(
+                f"{self.source_folder.name}-built"
+            )
+            self.target_input.setText(str(self.target_folder))
             self._refresh_queue()
 
+    def browse_target(self) -> None:
+        folder = QFileDialog.getExistingDirectory(
+            self, "Select or create the separate output folder"
+        )
+        if folder:
+            self.target_folder = Path(folder)
+            self.target_input.setText(folder)
+
     def open_vscode(self) -> None:
-        folder = Path(self.source_input.text()).expanduser()
+        source_text = self.source_input.text().strip()
+        if not source_text:
+            QMessageBox.warning(self, "VS Code", "Choose a source folder first")
+            return
+        folder = Path(source_text).expanduser()
         if not open_vscode(folder):
             QMessageBox.warning(self, "VS Code", "Could not open the workspace")
 
+    def open_built_project(self) -> None:
+        target_text = self.target_input.text().strip()
+        if not target_text:
+            QMessageBox.warning(self, "Built project", "Choose an output folder first.")
+            return
+        folder = Path(target_text).expanduser()
+        if not folder.is_dir():
+            QMessageBox.warning(
+                self, "Built project", "Build the project before opening its output folder."
+            )
+            return
+        if not open_vscode(folder):
+            QMessageBox.warning(self, "VS Code", "Could not open the built project")
+
     def start_dry_run(self) -> None:
+        if not self.source_input.text().strip():
+            QMessageBox.warning(self, "Source", "Choose a source project folder first")
+            return
         self._start_worker(dry_run=True)
+
+    def start_project_build(self) -> None:
+        source_text = self.source_input.text().strip()
+        target_text = self.target_input.text().strip()
+        if not source_text or not target_text:
+            QMessageBox.warning(
+                self, "Project folders", "Choose both a source and output folder."
+            )
+            return
+        source = Path(source_text).expanduser()
+        target = Path(target_text).expanduser()
+        try:
+            source, target, files = validate_project_paths(source, target)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Project folders", str(exc))
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Build project copy",
+            f"Build {len(files)} supported file(s) into:\n{target}\n\n"
+            "The source is left unchanged. Existing files are never overwritten; "
+            "a matching partial build can be resumed.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._start_worker(dry_run=False, target_folder=target)
 
     def start_typing(self) -> None:
         source_file = None
@@ -709,7 +795,7 @@ class MainWindow(QMainWindow):
             filename, _ = QFileDialog.getOpenFileName(
                 self,
                 "Select one source file to type",
-                self.source_input.text(),
+                self.source_input.text() or str(self.source_folder or Path.home()),
                 "Source files (*.py *.js *.ts *.tsx *.jsx *.java *.c *.cpp *.h *.cs *.go *.rs *.html *.css *.json *.yaml *.yml);;All files (*)",
             )
             if not filename:
@@ -731,12 +817,17 @@ class MainWindow(QMainWindow):
         self,
         dry_run: bool,
         typing_file: Path | None = None,
+        target_folder: Path | None = None,
     ) -> None:
         if self.thread is not None and self.thread.isRunning():
             QMessageBox.information(self, "Automation", "A task is already running")
             return
-        folder = Path(self.source_input.text()).expanduser()
-        if dry_run and not folder.is_dir():
+        source_text = self.source_input.text().strip()
+        if not source_text and (dry_run or target_folder is not None):
+            QMessageBox.warning(self, "Source", "Choose a source project folder")
+            return
+        folder = Path(source_text or Path.home()).expanduser()
+        if (dry_run or target_folder is not None) and not folder.is_dir():
             QMessageBox.warning(self, "Source", "Select a valid source folder")
             return
         if not dry_run and (typing_file is None or not typing_file.is_file()):
@@ -751,6 +842,7 @@ class MainWindow(QMainWindow):
             typing_file=typing_file,
             typing_wpm=self.typing_wpm,
             startup_delay_seconds=self.startup_delay_seconds,
+            target_folder=target_folder,
         )
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
@@ -765,6 +857,7 @@ class MainWindow(QMainWindow):
         )
         self.start_button.setEnabled(False)
         self.type_button.setEnabled(False)
+        self.preview_button.setEnabled(False)
         self._set_page("monitor")
         self.thread.start()
 
@@ -774,6 +867,7 @@ class MainWindow(QMainWindow):
             self.worker = None
             self.start_button.setEnabled(True)
             self.type_button.setEnabled(True)
+            self.preview_button.setEnabled(True)
         thread.deleteLater()
 
     def show_failure(self, message: str) -> None:

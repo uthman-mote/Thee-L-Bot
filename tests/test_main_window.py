@@ -34,3 +34,19 @@ def test_settings_are_saved_and_modes_open_their_pages(main_window, tmp_path):
 
     main_window.set_mode("excel_studio")
     assert main_window.page_stack.currentWidget() is main_window.pages["excel"]
+
+
+def test_project_mode_has_a_build_action_and_distinct_output_folder(
+    main_window, tmp_path
+):
+    called = []
+    main_window.start_project_build = lambda: called.append(True)
+    main_window.source_input.setText(str(tmp_path / "source"))
+    main_window.target_input.setText(str(tmp_path / "output"))
+
+    assert main_window.start_button.text() == "Build Project"
+    assert main_window.source_input.text() != main_window.target_input.text()
+
+    main_window.start_selected_mode()
+
+    assert called == [True]

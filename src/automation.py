@@ -145,22 +145,220 @@ def create_files(workspace: Path, files: dict[str, str]) -> list[Path]:
 
 CODE_EXTENSIONS = {
     ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".c", ".cpp", ".h",
-    ".cs", ".go", ".rs", ".html", ".css", ".json", ".yaml", ".yml",
+    ".hpp", ".cc", ".cs", ".go", ".rs", ".html", ".css", ".scss",
+    ".json", ".yaml", ".yml", ".toml", ".xml", ".sql", ".sh", ".ps1",
+    ".rb", ".php", ".kt", ".swift",
 }
+PROJECT_CONFIG_FILES = {
+    ".editorconfig",
+    ".env.example",
+    ".gitignore",
+    "cargo.lock",
+    "cargo.toml",
+    "cmakelists.txt",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+    "dockerfile",
+    "gemfile",
+    "go.mod",
+    "go.sum",
+    "license",
+    "license.md",
+    "license.txt",
+    "makefile",
+    "package-lock.json",
+    "package.json",
+    "pom.xml",
+    "pyproject.toml",
+    "readme",
+    "readme.md",
+    "readme.txt",
+    "requirements.txt",
+    "setup.cfg",
+    "setup.py",
+    "settings.gradle",
+    "tsconfig.json",
+}
+EXCLUDED_DIRS = {
+    ".git",
+    ".idea",
+    ".mypy_cache",
+    ".next",
+    ".nuxt",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".tox",
+    ".venv",
+    "__pycache__",
+    "build",
+    "dist",
+    "node_modules",
+    "target",
+    "venv",
+}
+EXCLUDED_SUFFIXES = {
+    ".7z", ".a", ".avi", ".bak", ".bin", ".bmp", ".class", ".dll",
+    ".doc", ".docx", ".dmg", ".exe", ".flac", ".gif", ".ico", ".iso",
+    ".jpeg", ".jpg", ".lib", ".mkv", ".mov", ".mp3", ".mp4", ".msi",
+    ".obj", ".ogg", ".otf", ".out", ".pdf", ".png", ".ppt", ".pptx",
+    ".psd", ".pyc", ".pyd", ".pyo", ".rar", ".so", ".svg", ".tar",
+    ".tif", ".tiff", ".tmp", ".ttf", ".wav", ".webp", ".woff", ".woff2",
+    ".xls", ".xlsx", ".xz", ".zip",
+}
+EXCLUDED_FILENAMES = {
+    ".ds_store",
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".npmrc",
+    ".pypirc",
+    "desktop.ini",
+    "thumbs.db",
+}
+MODEL_DIR_NAMES = {
+    "config", "configs", "dto", "entities", "include", "interface",
+    "interfaces", "model", "models", "schema", "schemas", "types",
+}
+ENTRY_POINT_NAMES = {"app", "asgi", "cli", "index", "main", "manage", "run", "server", "wsgi"}
+TEST_DIR_NAMES = {"__tests__", "spec", "specs", "test", "tests"}
 
 
 def discover_text_files(root: Path) -> list[Path]:
     root = root.resolve()
-    ignored = {".git", ".venv", "node_modules", "__pycache__", "dist", "build"}
     if not root.is_dir():
         return []
     result: list[Path] = []
-    for path in root.rglob("*"):
-        if not path.is_file() or any(part in ignored for part in path.parts):
-            continue
-        if path.suffix.lower() in CODE_EXTENSIONS:
+    for current, directories, filenames in os.walk(root, followlinks=False):
+        current_path = Path(current)
+        directories[:] = sorted(
+            name
+            for name in directories
+            if name.casefold() not in EXCLUDED_DIRS
+            and not (current_path / name).is_symlink()
+        )
+        for name in filenames:
+            path = current_path / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            filename = path.name.casefold()
+            if filename in EXCLUDED_FILENAMES:
+                continue
+            if (
+                path.suffix.lower() not in CODE_EXTENSIONS
+                and filename not in PROJECT_CONFIG_FILES
+            ):
+                continue
+            if path.suffix.lower() in EXCLUDED_SUFFIXES:
+                continue
             result.append(path)
-    return sorted(result)
+
+    def build_order(path: Path) -> tuple[int, str]:
+        relative = path.relative_to(root)
+        parts = {part.casefold() for part in relative.parts[:-1]}
+        stem = path.stem.casefold()
+        if len(relative.parts) == 1 and path.name.casefold() in PROJECT_CONFIG_FILES:
+            priority = 0
+        elif path.suffix.casefold() in {".h", ".hpp", ".cc", ".c"} or parts & MODEL_DIR_NAMES:
+            priority = 1
+        elif parts & TEST_DIR_NAMES or stem.startswith("test_"):
+            priority = 4
+        elif stem in ENTRY_POINT_NAMES:
+            priority = 3
+        else:
+            priority = 2
+        return priority, relative.as_posix().casefold()
+
+    return sorted(result, key=build_order)
+
+
+def validate_project_paths(source: Path, target: Path) -> tuple[Path, Path, list[Path]]:
+    source = source.expanduser().resolve()
+    target = target.expanduser().resolve()
+    if not source.is_dir():
+        raise ValueError(f"Source project folder does not exist: {source}")
+    if source == target or source in target.parents or target in source.parents:
+        raise ValueError("Choose a target folder separate from the source project.")
+    if target.exists() and not target.is_dir():
+        raise ValueError(f"Target path is not a folder: {target}")
+    files = discover_text_files(source)
+    if not files:
+        raise ValueError(f"No supported project files found in {source}")
+    return source, target, files
+
+
+def _files_match(first: Path, second: Path) -> bool:
+    with first.open("rb") as left, second.open("rb") as right:
+        while True:
+            left_chunk = left.read(1024 * 1024)
+            right_chunk = right.read(1024 * 1024)
+            if left_chunk != right_chunk:
+                return False
+            if not left_chunk:
+                return True
+
+
+def build_project(
+    source: Path,
+    target: Path,
+    session: SessionController,
+    progress: Callable[[str], None] | None = None,
+) -> bool:
+    source, target, files = validate_project_paths(source, target)
+    target.mkdir(parents=True, exist_ok=True)
+    expected = {path.relative_to(source): path for path in files}
+
+    for existing in target.rglob("*"):
+        if existing.is_symlink():
+            raise ValueError(f"Target contains a symbolic link: {existing}")
+        if not existing.is_file():
+            continue
+        relative = existing.relative_to(target)
+        original = expected.get(relative)
+        if original is None:
+            raise ValueError(f"Target contains an unrelated file: {existing}")
+        if not _files_match(original, existing):
+            raise ValueError(
+                f"Target file differs from its source and will not be overwritten: {existing}"
+            )
+
+    total = len(files)
+    session.update_progress("", 0, total, unit="files")
+    for index, path in enumerate(files, start=1):
+        if not session.wait_if_paused():
+            return False
+        relative = path.relative_to(source)
+        destination = target / relative
+        if destination.exists():
+            session.update_progress(str(relative), index, total, unit="files")
+            if progress is not None:
+                progress(f"Already built {relative} ({index}/{total})")
+            continue
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        created = False
+        copied = False
+        try:
+            with path.open("rb") as source_stream:
+                with destination.open("xb") as target_stream:
+                    created = True
+                    while True:
+                        if not session.wait_if_paused():
+                            break
+                        chunk = source_stream.read(1024 * 1024)
+                        if not chunk:
+                            copied = True
+                            break
+                        target_stream.write(chunk)
+        finally:
+            if created and not copied:
+                destination.unlink(missing_ok=True)
+
+        if not copied:
+            return False
+        session.update_progress(str(relative), index, total, unit="files")
+        if progress is not None:
+            progress(f"Built {relative} ({index}/{total})")
+    return True
 
 
 def strip_markdown_fence(text: str) -> str:

@@ -15,6 +15,7 @@ class SessionState:
     current_file: str = ""
     completed_characters: int = 0
     total_characters: int = 0
+    progress_unit: str = "characters"
     updated_at: float = 0.0
 
     def as_dict(self) -> dict:
@@ -23,6 +24,7 @@ class SessionState:
             "current_file": self.current_file,
             "completed_characters": self.completed_characters,
             "total_characters": self.total_characters,
+            "progress_unit": self.progress_unit,
             "updated_at": self.updated_at,
         }
 
@@ -33,6 +35,7 @@ class SessionState:
             current_file=str(value.get("current_file", "")),
             completed_characters=int(value.get("completed_characters", 0)),
             total_characters=int(value.get("total_characters", 0)),
+            progress_unit=str(value.get("progress_unit", "characters")),
             updated_at=float(value.get("updated_at", 0.0)),
         )
 
@@ -64,11 +67,18 @@ class SessionController:
         self.save()
         self._emit()
 
-    def update_progress(self, current_file: str, completed: int, total: int) -> None:
+    def update_progress(
+        self,
+        current_file: str,
+        completed: int,
+        total: int,
+        unit: str = "characters",
+    ) -> None:
         with self._lock:
             self.state.current_file = current_file
             self.state.completed_characters = completed
             self.state.total_characters = total
+            self.state.progress_unit = unit
             self.state.updated_at = time.time()
         self.save()
         self._emit()

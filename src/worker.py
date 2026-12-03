@@ -5,7 +5,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from .automation import KeyboardTyper, VSCodeFocusGuard, discover_text_files
+from .automation import (
+    KeyboardTyper,
+    VSCodeFocusGuard,
+    build_project,
+    discover_text_files,
+)
 from .session import SessionController
 
 
@@ -22,9 +27,11 @@ class AutomationWorker(QObject):
         typing_file: Path | None = None,
         typing_wpm: int = 30,
         startup_delay_seconds: int = 5,
+        target_folder: Path | None = None,
     ) -> None:
         super().__init__()
         self.source_folder = source_folder
+        self.target_folder = target_folder
         self.session = session
         self.dry_run = dry_run
         self.typing_file = typing_file
@@ -38,12 +45,40 @@ class AutomationWorker(QObject):
             self.session.set_status("running")
             if self.dry_run:
                 files = discover_text_files(self.source_folder)
+                self.session.update_progress("", 0, len(files), unit="files")
+                if not files:
+                    raise RuntimeError("No supported source project files found")
+                for index, path in enumerate(files, start=1):
+                    if not self.session.wait_if_paused():
+                        break
+                    self.progress.emit(f"Previewed {path.name} ({index}/{len(files)})")
+                    self.session.update_progress(
+                        str(path.relative_to(self.source_folder.resolve())),
+                        index,
+                        len(files),
+                        unit="files",
+                    )
+                self.session.set_status(
+                    "stopped" if self.session.should_stop() else "finished"
+                )
+                self.finished.emit()
+                return
+            if self.target_folder is not None:
+                complete = build_project(
+                    self.source_folder,
+                    self.target_folder,
+                    self.session,
+                    self.progress.emit,
+                )
+                self.session.set_status(
+                    "finished" if complete else "stopped"
+                )
+                self.finished.emit()
+                return
             elif self.typing_file is not None and self.typing_file.is_file():
                 files = [self.typing_file]
             else:
                 raise RuntimeError("Choose one existing source file to type")
-            if not files:
-                raise RuntimeError("No supported source text files found")
             seconds_per_character = 60 / (self.typing_wpm * 5)
             typer = KeyboardTyper(
                 min_delay=seconds_per_character * 0.7,
@@ -55,11 +90,6 @@ class AutomationWorker(QObject):
                     break
                 text = path.read_text(encoding="utf-8")
                 self.progress.emit(f"Preparing {path.name}")
-                if self.dry_run:
-                    self.progress.emit(
-                        f"DRY-RUN: {len(text)} characters from {path.name}"
-                    )
-                    continue
                 for seconds in range(self.startup_delay_seconds, 0, -1):
                     if not self.session.wait_if_paused():
                         break

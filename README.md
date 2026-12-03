@@ -5,6 +5,8 @@ An open-source, clean-room desktop automation tool for Visual Studio Code and Mi
 ## Features
 
 - local VS Code workspace and file automation;
+- multi-file project builds into a separate output folder, preserving the source;
+- build-queue preview and safe resume of matching partial outputs;
 - bounded human-paced typing with VS Code foreground-focus checks;
 - configurable typing pace and startup countdown;
 - a dark dashboard with workspace, build queue, settings, and live monitor views;
@@ -48,4 +50,6 @@ Copy `.env.example` to `.env` and set your own Firebase database URL and auth to
 
 ## Safety
 
-Dry-run mode never sends keyboard events. Live typing selects one source file, gives a five-second switch-to-VS-Code countdown, checks the foreground process before each key, and aborts when focus leaves VS Code. Microsoft Excel is optional: spreadsheet creation and editing use the built-in local editor when Excel is unavailable. Firebase commands are restricted to status, pause, resume, stop, start, pair, and unpair.
+Project builds copy supported source and project-configuration files into the selected output folder; they do not modify the source or overwrite different existing target files. A matching partial output can be resumed. Preview Build only scans the queue and does not write files or send keyboard events.
+
+Single-file live typing gives a configurable switch-to-VS-Code countdown, checks the foreground process before each key, and aborts when focus leaves VS Code. Microsoft Excel is optional: spreadsheet creation and editing use the built-in local editor when Excel is unavailable. Firebase commands are restricted to status, pause, resume, stop, start, pair, and unpair.
