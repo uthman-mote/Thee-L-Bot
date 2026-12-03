@@ -6,6 +6,8 @@ An open-source, clean-room desktop automation tool for Visual Studio Code and Mi
 
 - local VS Code workspace and file automation;
 - bounded human-paced typing with VS Code foreground-focus checks;
+- configurable typing pace and startup countdown;
+- a dark dashboard with workspace, build queue, settings, and live monitor views;
 - a built-in spreadsheet editor that creates and edits `.xlsx` files without Microsoft Excel;
 - optional live Microsoft Excel integration on Windows;
 - headless workbook, formula, style, table, and chart generation;

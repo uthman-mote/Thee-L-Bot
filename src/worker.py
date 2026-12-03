@@ -20,12 +20,16 @@ class AutomationWorker(QObject):
         session: SessionController,
         dry_run: bool,
         typing_file: Path | None = None,
+        typing_wpm: int = 30,
+        startup_delay_seconds: int = 5,
     ) -> None:
         super().__init__()
         self.source_folder = source_folder
         self.session = session
         self.dry_run = dry_run
         self.typing_file = typing_file
+        self.typing_wpm = max(1, typing_wpm)
+        self.startup_delay_seconds = max(0, startup_delay_seconds)
 
     @Slot()
     def run(self) -> None:
@@ -40,7 +44,12 @@ class AutomationWorker(QObject):
                 raise RuntimeError("Choose one existing source file to type")
             if not files:
                 raise RuntimeError("No supported source text files found")
-            typer = KeyboardTyper(focus_check=VSCodeFocusGuard().is_focused)
+            seconds_per_character = 60 / (self.typing_wpm * 5)
+            typer = KeyboardTyper(
+                min_delay=seconds_per_character * 0.7,
+                max_delay=seconds_per_character * 1.3,
+                focus_check=VSCodeFocusGuard().is_focused,
+            )
             for path in files:
                 if self.session.should_stop():
                     break
@@ -51,7 +60,7 @@ class AutomationWorker(QObject):
                         f"DRY-RUN: {len(text)} characters from {path.name}"
                     )
                     continue
-                for seconds in range(5, 0, -1):
+                for seconds in range(self.startup_delay_seconds, 0, -1):
                     if not self.session.wait_if_paused():
                         break
                     self.progress.emit(

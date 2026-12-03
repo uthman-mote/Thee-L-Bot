@@ -9,7 +9,7 @@ from .main_window import MainWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("Local Desktop Automation")
+    app.setApplicationName("Thee-L-Bot")
     window = MainWindow()
     window.show()
     return app.exec()
